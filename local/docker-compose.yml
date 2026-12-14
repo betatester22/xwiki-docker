@@ -1,0 +1,65 @@
+# Lokales XWiki-Setup (PoC) auf Basis der offiziellen XWiki-Images.
+# Start: siehe README-lokal.md. Werte kommen aus der Datei .env (Vorlage: .env.example).
+name: xwiki-lokal
+
+networks:
+  xwiki:
+    driver: bridge
+    # Festes Subnetz, damit der Chrome-Container eine feste IP bekommt (siehe chrome unten).
+    # Falls das mit eurem VPN oder Heimnetz kollidiert: XWIKI_SUBNET und CHROME_IP in der .env ändern.
+    ipam:
+      config:
+        - subnet: ${XWIKI_SUBNET}
+
+services:
+  # XWiki in Tomcat, mit PostgreSQL-JDBC-Treiber und LibreOffice (Office-Import, ODT-Export).
+  web:
+    image: "xwiki:${XWIKI_VERSION}-postgres-tomcat"
+    container_name: xwiki-web
+    # tini als PID 1, damit verwaiste LibreOffice-Prozesse aufgeräumt werden.
+    init: true
+    depends_on:
+      - db
+      - chrome
+    ports:
+      - "${XWIKI_PORT}:8080"
+    environment:
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_DATABASE=${DB_DATABASE}
+      - DB_HOST=xwiki-db
+      # Mehr Speicher als der Standard, weil Solr, LibreOffice und die LLM-Extension mitlaufen.
+      - JAVA_OPTS=-Xmx${XWIKI_MAX_MEMORY}
+    volumes:
+      - xwiki-data:/usr/local/xwiki
+    networks:
+      - xwiki
+
+  # PostgreSQL. Auf eine Major-Version festgelegt, damit kein ungewolltes Datenbank-Upgrade passiert.
+  db:
+    image: "postgres:${POSTGRES_VERSION}"
+    container_name: xwiki-db
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    environment:
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      - POSTGRES_USER=${DB_USER}
+      - POSTGRES_DB=${DB_DATABASE}
+      - POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale-provider=builtin --locale=C.UTF-8
+    networks:
+      - xwiki
+
+  # Headless Chrome für den serverseitigen PDF-Export. chromedp/headless-shell gibt es für amd64 und arm64,
+  # läuft also nativ auf Macs mit Apple Silicon, und leitet Port 9222 im Container nach außen weiter.
+  # Chrome nimmt Debugging-Verbindungen nur über IP-Adressen an, nicht über Hostnamen wie "chrome".
+  # Deshalb bekommt der Container eine feste IP, und XWiki verbindet sich mit dieser IP.
+  chrome:
+    image: "chromedp/headless-shell:${CHROME_VERSION}"
+    container_name: xwiki-chrome
+    networks:
+      xwiki:
+        ipv4_address: ${CHROME_IP}
+
+volumes:
+  postgres-data: {}
+  xwiki-data: {}
